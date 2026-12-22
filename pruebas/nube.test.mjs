@@ -189,6 +189,12 @@ test('Copias: quien carga puede "Sumar una copia" pero no "Importar copia"; cons
   const D = await entrar(ctxD, 'dire@prueba.com');
   await D.evaluate(() => { ui.ajustesTab = 'datos'; location.hash = '#ajustes'; render(); });
   assert.equal(await D.locator('[data-act="importar-sumar"], #main [data-act="importar"]').count(), 0);
+  // consulta no deja copia de los datos en su compu (y se borra la que haya dejado una versión anterior)
+  const copia = await D.evaluate(() => {
+    localStorage.setItem(COPIA_NUBE_KEY, JSON.stringify({ fecha: ahora(), nombre: 'Dire', rol: 'consulta', estado }));
+    guardarCopiaEnCompu(); return localStorage.getItem(COPIA_NUBE_KEY);
+  });
+  assert.equal(copia, null);
   await ctxD.close();
 });
 

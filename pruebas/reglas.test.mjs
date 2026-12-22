@@ -28,7 +28,7 @@ beforeEach(async () => {
     await setDoc(doc(db, 'usuarios/mama'), p('carga'));
     await setDoc(doc(db, 'usuarios/dire'), p('consulta'));
     await setDoc(doc(db, 'usuarios/ex'), p('carga', false));
-    await setDoc(doc(db, 'datos/licencias/registros/l1'), { desde: '2026-11-20' });
+    await setDoc(doc(db, 'datos/licencias/registros/l1'), { id: 'l1', desde: '2026-11-20' });
   });
 });
 
@@ -103,8 +103,24 @@ test('el admin cambia tipos, da de baja y borra perfiles', async () => {
 test('carga y admin leen y escriben datos', async () => {
   for (const u of ['mama', 'santi']) {
     await assertSucceeds(getDoc(doc(como(u), 'datos/licencias/registros/l1')));
-    await assertSucceeds(setDoc(doc(como(u), `datos/licencias/registros/${u}`), { desde: '2026-11-21' }));
+    await assertSucceeds(setDoc(doc(como(u), `datos/licencias/registros/${u}`), { id: u, desde: '2026-11-21' }));
   }
+  await assertSucceeds(setDoc(doc(como('mama'), 'datos/config/registros/general'), { version: 11, config: {}, meta: {} }));
+});
+test('los registros tienen que tener id normal, igual al del documento, y tamaño razonable', async () => {
+  const m = como('mama');
+  await assertFails(setDoc(doc(m, 'datos/licencias/registros/x1'), { id: 'otro', desde: '2026-11-21' }));
+  await assertFails(setDoc(doc(m, 'datos/licencias/registros/x1'), { desde: '2026-11-21' }));
+  await assertFails(setDoc(doc(m, 'datos/licencias/registros/a"><img src=x>'), { id: 'a"><img src=x>' }));
+  await assertFails(setDoc(doc(m, 'datos/otra/registros/x1'), { id: 'x1' }));
+  await assertFails(setDoc(doc(m, 'datos/config/registros/otro'), { version: 11 }));
+  const muchos = { id: 'x2' }; for (let i = 0; i < 45; i++) muchos['c' + i] = i;
+  await assertFails(setDoc(doc(m, 'datos/licencias/registros/x2'), muchos));
+});
+test('borrar del servidor: sólo el admin (carga marca borrado)', async () => {
+  await assertFails(deleteDoc(doc(como('mama'), 'datos/licencias/registros/l1')));
+  await assertSucceeds(updateDoc(doc(como('mama'), 'datos/licencias/registros/l1'), { borrado: true }));
+  await assertSucceeds(deleteDoc(doc(como('santi'), 'datos/licencias/registros/l1')));
 });
 test('consulta sólo lee datos', async () => {
   await assertSucceeds(getDoc(doc(como('dire'), 'datos/licencias/registros/l1')));

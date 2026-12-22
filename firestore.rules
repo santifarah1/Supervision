@@ -61,11 +61,23 @@ service cloud.firestore {
       allow delete: if esAdmin();
     }
 
-    // Datos de la supervisión (personas, licencias, notas, artículos, calendario…).
-    // Se usan a partir de la etapa 3; ya quedan protegidos.
+    // Datos de la supervisión (personas, licencias, notas, artículos, calendario) y la configuración general.
+    // Cada registro tiene un id con formato normal, igual al del documento, y un tamaño razonable.
+    // Borrar de verdad sólo puede el administrador: el resto marca "borrado" y queda recuperable.
+    function registroValido(coleccion, id) {
+      let d = request.resource.data;
+      return coleccion in ['agentes', 'licencias', 'notas', 'articulos', 'calendario']
+        && id.matches('^[A-Za-z0-9_-]{1,64}$')
+        && d.id == id
+        && d.keys().size() <= 40;
+    }
+    function generalValido(coleccion, id) {
+      return coleccion == 'config' && id == 'general' && request.resource.data.keys().size() <= 20;
+    }
     match /datos/{coleccion}/registros/{id} {
       allow read: if activo();
-      allow write: if puedeCargar();
+      allow create, update: if puedeCargar() && (registroValido(coleccion, id) || generalValido(coleccion, id));
+      allow delete: if esAdmin();
     }
 
     // Todo lo demás, cerrado.

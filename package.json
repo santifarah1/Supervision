@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "test": "firebase emulators:exec --only auth,firestore --project demo-licencias \"node --test --test-concurrency=1 pruebas/*.test.mjs\"",
-    "test:calculos": "node --test pruebas/calculos.test.mjs",
-    "test:reglas": "firebase emulators:exec --only firestore --project demo-licencias \"node --test pruebas/reglas.test.mjs\""
+    "test:calculos": "node --test pruebas/calculos.test.mjs pruebas/csp.test.mjs",
+    "test:reglas": "firebase emulators:exec --only firestore --project demo-licencias \"node --test pruebas/reglas.test.mjs\"",
+    "csp": "node herramientas/csp/actualizar.mjs"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
