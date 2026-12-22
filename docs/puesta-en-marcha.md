@@ -101,7 +101,7 @@ Sin este código nadie puede crear una cuenta. Las reglas del servidor lo compar
 
 1. Consola de Firebase → **Firestore Database → Datos → Iniciar colección**.
 2. ID de la colección: `config` → **Siguiente**.
-3. ID del documento: `acceso`. Campo: `codigo`, tipo **string**, valor: un código en mayúsculas, por ejemplo `ZIGE-7K4P-2QX9` (inventá uno, sin O ni 0 para no confundirlas). **Guardar**.
+3. ID del documento: `acceso`. Campo: `codigo`, tipo **string**, valor: un código en mayúsculas inventado por vos, con la forma `ZIGE-XXXX-XXXX` (sin O ni 0 para no confundirlas). **No uses ningún código que aparezca en esta guía o en las capturas: son públicos.** Después de crear tu usuario podés cambiarlo por uno al azar en Ajustes → Usuarios → Generar uno nuevo. **Guardar**.
 
 ## 10. Tu usuario de administradora
 
