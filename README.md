@@ -39,7 +39,13 @@ Sólo hay docentes de la Res. 233/98 (no hay PSA). El calendario de feriados y a
 | Carga | Los secretarios | Cargar y editar personas, licencias y notas |
 | Consulta | La supervisora | Ver todo, sin modificar |
 
-Para crear una cuenta hace falta el **código de la supervisión**, que controla el servidor (`firestore.rules`). Sigue andando sin internet y tiene modo emergencia con la copia guardada en la compu. Además hay una copia de todas las noches en el Drive de cada cuenta dueña ([`herramientas/copia-diaria`](herramientas/copia-diaria/LEEME.md)).
+Para crear una cuenta hace falta el **código de la supervisión**, que controla el servidor (`firestore.rules`). Las reglas además exigen que cada registro tenga un id con formato normal, igual al del documento y con 40 campos como máximo, y sólo el administrador puede borrar del servidor: el resto marca "borrado".
+
+**Protección de los datos.**
+- Al cargar datos, de la compu, de una copia o del servidor, se descartan los registros con ids o valores raros.
+- La página tiene una política de contenido: sólo se ejecuta el script de la app (por su huella), Firebase y pdf.js, que además se verifica con su huella (SRI). **Después de cambiar el script hay que correr `npm run csp`**; si no, la prueba `pruebas/csp.test.mjs` falla.
+- Las cuentas de consulta no guardan copia de los datos en la compu: la copia de emergencia sólo queda en las compus de quien carga.
+- Los Excel (CSV) exportan como texto lo que empieza con `=`, `+`, `-` o `@`. Sigue andando sin internet y tiene modo emergencia con la copia guardada en la compu. Además hay una copia de todas las noches en el Drive de cada cuenta dueña ([`herramientas/copia-diaria`](herramientas/copia-diaria/LEEME.md)).
 
 Cómo se crea el proyecto, paso a paso: **[Puesta en marcha](docs/puesta-en-marcha.md)**. El proyecto es `licencias-supervision-zona-i`; sus datos están en `FIREBASE_CONFIG`, dentro de `index.html`.
 
@@ -54,4 +60,5 @@ GitHub corre todas las pruebas en cada PR (`.github/workflows/pruebas.yml`): si 
 - Todo junto: `npm install` y después `npm test` (necesita Java para el emulador de Firebase).
 - Sólo los cálculos, sin emulador: `npm run test:calculos`.
 - `pruebas/calculos.test.mjs`: topes, pestañas, persona en dos CEPJA, 20° b por cargo, ciclo lectivo, copias y que las pantallas entren en la compu y en el celular.
+- `pruebas/csp.test.mjs`: política de contenido y datos con código metido.
 - `pruebas/nube.test.mjs` y `pruebas/reglas.test.mjs`: usuarios y reglas de seguridad contra el emulador (listos para cuando se sume el servidor).

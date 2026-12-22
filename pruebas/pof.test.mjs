@@ -70,7 +70,7 @@ const sinErrores = p => assert.deepEqual(p.errores, [], 'errores en la página: 
 before(async () => {
   b = await navegador(); ctx = await contexto(b);
   await ctx.route('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/**', r => r.fulfill({
-    status: 200, contentType: 'application/javascript', body: readFileSync(path.join(PDFJS, path.basename(new URL(r.request().url()).pathname))) }));
+    status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: readFileSync(path.join(PDFJS, path.basename(new URL(r.request().url()).pathname))) }));
 });
 after(async () => { await b.close(); });
 

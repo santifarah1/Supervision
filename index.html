@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Política de contenido: el navegador sólo ejecuta el script de esta página (su huella), Firebase y pdf.js.
+     Si cambiás el script, corré `npm run csp` para actualizar la huella; la prueba csp.test.mjs avisa si te olvidaste. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'sha256-bHlCuJkadwBWmcGrUmB+clquSjyDaecBdr6bFHX0QIU=' https://www.gstatic.com https://apis.google.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self' data:; connect-src 'self' https://*.googleapis.com https://www.gstatic.com https://apis.google.com https://cdnjs.cloudflare.com http://127.0.0.1:9099 http://127.0.0.1:8080 http://localhost:9099 http://localhost:8080; frame-src https://licencias-supervision-zona-i.firebaseapp.com https://accounts.google.com https://apis.google.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; object-src 'none'; base-uri 'none'; form-action 'self'">
 <title>Licencias · Supervisión Zona I</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f3a4a'/%3E%3Ctext x='16' y='24.5' text-anchor='middle' font-family='Arial Black,Arial,Helvetica,sans-serif' font-weight='900' font-size='23' fill='%23ffffff'%3EZ%3C/text%3E%3Crect x='7' y='26.5' width='18' height='2.5' rx='1.2' fill='%23a7b04a'/%3E%3C/svg%3E">
 <style>
@@ -648,7 +651,7 @@ const STORAGE_KEY = EN_EMERGENCIA ? 'supervision-licencias-emergencia' : 'superv
 const COPIA_NUBE_KEY = 'supervision-licencias-copia-nube';      // copia que deja la nube en cada compu
 const EMERGENCIA_INFO_KEY = 'supervision-licencias-emergencia-info'; // de cuándo y de quién es la copia usada
 const SCHEMA_VERSION = 11;
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 const MODO_KEY = STORAGE_KEY + '-modo';
 const SNAP_PREFIX = STORAGE_KEY + '-snap-';
 const MAX_SNAPSHOTS = 8;
@@ -727,7 +730,7 @@ const ICOS = {
   medidor: '<path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   personas: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>', archivo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>',
 };
-const ico = (n, cls = '') => `<svg class="ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICOS[n] || ''}</svg>`;
+const ico = (n, cls = '') => `<svg class="ico ${esc(cls)}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICOS[n] || ''}</svg>`;
 
 /* =========================================================================
    2. UTILIDADES (puras)
@@ -797,6 +800,70 @@ function esEstadoValido(d) {
     && Array.isArray(d.articulos) && Array.isArray(d.calendario);
 }
 
+/* Seguridad: los ids y los valores de listas (pestaña, tipo de día, trámites…) se usan para armar
+   la pantalla, así que sólo se aceptan con formato conocido. Un registro con id raro se descarta:
+   puede venir de un archivo de copia o de la base, y nunca lo genera la app. */
+const ID_OK = /^[A-Za-z0-9_-]{1,64}$/;
+const idOk = x => typeof x === 'string' && ID_OK.test(x);
+const HORA_OK = /^\d{2}:\d{2}$/;
+const fechaOk = x => typeof x === 'string' && esISO(x);
+const numONull = x => (x === null || x === undefined || x === '' ? null : Number.isFinite(Number(x)) ? Number(x) : null);
+function sanearRegistro(col, r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r) || !idOk(r.id)) return null;
+  if (col === 'agentes') {
+    if (!REGIMENES[r.regimen]) r.regimen = '233'; // como al crear una persona nueva
+    r.cargos = (Array.isArray(r.cargos) ? r.cargos : []).filter(c => c && typeof c === 'object' && idOk(c.id)).map(c => {
+      if (c.pestana !== undefined && c.pestana !== '' && !idOk(c.pestana)) c.pestana = '';
+      if (c.alta && !fechaOk(c.alta)) c.alta = ''; if (c.baja && !fechaOk(c.baja)) c.baja = '';
+      if (c.horario && typeof c.horario === 'object') {
+        const h = {}; for (const [d, ts] of Object.entries(c.horario)) {
+          if (!/^[1-5]$/.test(d) || !ts || typeof ts !== 'object') continue;
+          for (const [t, v] of Object.entries(ts)) if (['m', 't', 'n'].includes(t) && v && typeof v === 'object')
+            (h[d] ||= {})[t] = { desde: HORA_OK.test(v.desde || '') ? v.desde : '', hasta: HORA_OK.test(v.hasta || '') ? v.hasta : '' };
+        }
+        c.horario = h;
+      }
+      return c;
+    });
+    if (r.fechaNac && !fechaOk(r.fechaNac)) r.fechaNac = '';
+  }
+  if (col === 'licencias') {
+    if (!idOk(r.agenteId) || !idOk(r.articuloId) || !fechaOk(r.desde) || !fechaOk(r.hasta)) return null;
+    r.cargos = (Array.isArray(r.cargos) ? r.cargos : []).filter(idOk);
+    const t = {}; if (r.tramites && typeof r.tramites === 'object') for (const [k, v] of Object.entries(r.tramites)) if (TRAMITES[k] || TRAMITES_VIEJOS[k]) t[k] = !!v;
+    r.tramites = t;
+  }
+  if (col === 'articulos') {
+    if (!REGIMENES[r.regimen]) return null;
+    if (!GRUPOS[r.grupo]) r.grupo = 'sistema';
+    if (!['habiles', 'corridos'].includes(r.unidad)) r.unidad = 'habiles';
+    r.tramites = (Array.isArray(r.tramites) ? r.tramites : []).filter(k => TRAMITES[k] || TRAMITES_VIEJOS[k]);
+    for (const k of ['topeAnual', 'topeMensual', 'maxPorLicencia']) if (k in r && r[k] !== null && !Number.isFinite(r[k])) r[k] = numONull(r[k]);
+  }
+  if (col === 'calendario') {
+    if (!fechaOk(r.fecha) || !TIPOS_DIA[r.tipo]) return null;
+    if (!OPCIONES_PARA.some(o => o[0] === (r.para || ''))) r.para = '';
+  }
+  if (col === 'notas') {
+    if (!fechaOk(r.fecha)) return null;
+    if (r.pestana && !idOk(r.pestana)) return null;
+  }
+  return r;
+}
+function sanearPestanas(config) {
+  if (config && Array.isArray(config.pestanas))
+    config.pestanas = config.pestanas.filter(p => p && typeof p === 'object' && idOk(p.id)).map(p => ({ ...p, tipo: TIPOS_PESTANA[p.tipo] ? p.tipo : 'equipo' }));
+  return config;
+}
+function sanearDatos(d) {
+  let fuera = 0;
+  for (const col of ['agentes', 'licencias', 'notas', 'articulos', 'calendario'])
+    if (Array.isArray(d[col])) { const n = d[col].length; d[col] = d[col].map(r => sanearRegistro(col, r)).filter(Boolean); fuera += n - d[col].length; }
+  sanearPestanas(d.config);
+  if (fuera) setTimeout(() => toast(`Se dejaron afuera ${plural(fuera, 'registro')} con un formato que la app no reconoce.`), 500);
+  return d;
+}
+
 function migrar(datos, { persistir = true } = {}) {
   const version = datos.version ?? 1;
   if (version > SCHEMA_VERSION) throw new Error('Los datos son de una versión más nueva de la app. Actualizá la app antes de abrirlos.');
@@ -818,7 +885,7 @@ function migrar(datos, { persistir = true } = {}) {
   d.meta = { institucion: '', rev: 0, ultimoBackup: null, semillaArticulos: 1, ...d.meta };
   d.config = { feriadosCuentanHabiles: false, ...d.config };
   d.version = SCHEMA_VERSION;
-  return d;
+  return sanearDatos(d);
 }
 
 /* v2: nombre corto de cada artículo y notas libres por día */
@@ -1522,10 +1589,10 @@ const TRAM_SIGLA = { solicitud: 'SOL', sage: 'SAG', ug: 'UG' };
 function cuadritosTramite(lic, art) {
   const ks = art?.tramites || []; if (!ks.length) return '';
   const hechos = lic.tramites || {};
-  return `<span class="trams">${ks.map(k => `<span class="tram ${hechos[k] ? 'ok' : ''}" title="${esc(tramLabel(k))}: ${hechos[k] ? 'hecho' : 'pendiente'}">${hechos[k] ? ico('check') : esc(TRAM_SIGLA[k] || k.slice(0, 3).toUpperCase())}</span>`).join('')}</span>`;
+  return `<span class="trams">${ks.map(k => `<span class="tram ${esc(hechos[k] ? 'ok' : '')}" title="${esc(tramLabel(k))}: ${hechos[k] ? 'hecho' : 'pendiente'}">${hechos[k] ? ico('check') : esc(TRAM_SIGLA[k] || k.slice(0, 3).toUpperCase())}</span>`).join('')}</span>`;
 }
 function kpi(icono, etiqueta, numero, sub = '', cls = '') {
-  return `<div class="kpi ${cls}"><div class="kpi-l">${ico(icono)}${etiqueta}</div><div class="kpi-n">${numero}</div>${sub ? `<div class="kpi-s">${sub}</div>` : ''}</div>`;
+  return `<div class="kpi ${esc(cls)}"><div class="kpi-l">${ico(icono)}${etiqueta}</div><div class="kpi-n">${numero}</div>${sub ? `<div class="kpi-s">${sub}</div>` : ''}</div>`;
 }
 function artBadge(art, conNombre = false) {
   if (!art) return '<span class="art g-sistema">?</span>';
@@ -1537,7 +1604,7 @@ function barra(total, tope) {
   if (tope == null) return '';
   const p = tope ? Math.min(1, total / tope) : 1;
   const cls = total > tope ? 'err' : p >= 0.75 ? 'warn' : '';
-  return `<div class="bar ${cls}" title="${total} de ${tope}"><i style="width:${Math.round(p * 100)}%"></i></div>`;
+  return `<div class="bar ${esc(cls)}" title="${total} de ${tope}"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 }
 
 /* Navegación: no depende de que el navegador procese los links con # (en algunas vistas previas no lo hace) */
@@ -1564,7 +1631,7 @@ function render() {
   ui.agenteId = v === 'agente' ? decodeURIComponent(id || '') : null;
   $$('#nav a').forEach(a => a.toggleAttribute('aria-current', false));
   const navV = ui.vista === 'agente' ? 'agentes' : ui.vista;
-  const act = $(`#nav a[data-v="${navV}"]`); if (act) act.setAttribute('aria-current', 'page');
+  const act = $(`#nav a[data-v="${esc(navV)}"]`); if (act) act.setAttribute('aria-current', 'page');
   $('#inst-nombre').textContent = modoLectura ? 'Modo consulta' : 'Supervisión Zona I';
   $('#btn-nueva').hidden = modoLectura;
   const ctx = contexto();
@@ -1738,12 +1805,12 @@ function vistaInicio(ctx) {
     const c = diaEspecial(d, ctx);
     const ls = licenciasDelDia(d, ctx).sort((a, b) => nombreAgente(ctx.agIdx.get(a.agenteId)).localeCompare(nombreAgente(ctx.agIdx.get(b.agenteId)), 'es'));
     const ns = ctx.notas.filter(n => n.fecha === d).sort((a, b) => a.creado.localeCompare(b.creado));
-    return `<div class="dia ${d === hoyISO() ? 'hoy' : ''}"><h4>${DIAS_C[dow(d)]} <b>${fmtC(d)}</b></h4>
+    return `<div class="dia ${esc(d === hoyISO() ? 'hoy' : '')}"><h4>${DIAS_C[dow(d)]} <b>${fmtC(d)}</b></h4>
       ${c ? `<div class="fer">${esc(TIPOS_DIA[c.tipo])}${esc(paraTxt(c))}: ${esc(c.desc)}</div>` : ''}
-      ${ls.map(l => { const ag = ctx.agIdx.get(l.agenteId), art = ctx.arts.get(l.articuloId); return `<div class="ent" data-act="ver-agente" data-id="${ag.id}" title="${esc(nombreAgente(ag) + ' · Art. ' + (art?.codigo || '') + ' ' + artNombre(art))}">${artBadge(art)}<span>${esc(nombreBreve(ag))}</span></div>`; }).join('')}
-      ${ns.map(n => `<div class="nota" ${modoLectura ? '' : `data-act="editar-nota" data-id="${n.id}"`} title="Nota">${ico('nota', 'sm')}<span>${esc(n.texto)}</span></div>`).join('')}
+      ${ls.map(l => { const ag = ctx.agIdx.get(l.agenteId), art = ctx.arts.get(l.articuloId); return `<div class="ent" data-act="ver-agente" data-id="${esc(ag.id)}" title="${esc(nombreAgente(ag) + ' · Art. ' + (art?.codigo || '') + ' ' + artNombre(art))}">${artBadge(art)}<span>${esc(nombreBreve(ag))}</span></div>`; }).join('')}
+      ${ns.map(n => `<div class="nota" ${modoLectura ? '' : `data-act="editar-nota" data-id="${esc(n.id)}"`} title="Nota">${ico('nota', 'sm')}<span>${esc(n.texto)}</span></div>`).join('')}
       ${!ls.length && !ns.length && !c ? '<span class="xs muted">Sin licencias</span>' : ''}
-      ${modoLectura ? '' : `<div class="mas"><button class="linkbtn" data-act="nueva-nota" data-fecha="${d}">${ico('mas', 'sm')}Nota</button></div>`}
+      ${modoLectura ? '' : `<div class="mas"><button class="linkbtn" data-act="nueva-nota" data-fecha="${esc(d)}">${ico('mas', 'sm')}Nota</button></div>`}
     </div>`;
   }).join('');
 
@@ -1756,7 +1823,7 @@ function vistaInicio(ctx) {
     const total = (art?.tramites || []).length;
     const vencido = venc && faltan.includes('solicitud') && venc.fecha && venc.fecha < hoyISO();
     const donde = ctx.pes ? '' : ' · ' + [...new Set(cargosDeLicencia(l, ag).map(c => nombrePestana(c.pestana)))].join(', ');
-    return `<li class="click" data-act="editar-licencia" data-id="${l.id}" title="Falta: ${esc(faltan.map(k => tramLabel(k)).join(', '))}">${artBadge(art)}
+    return `<li class="click" data-act="editar-licencia" data-id="${esc(l.id)}" title="Falta: ${esc(faltan.map(k => tramLabel(k)).join(', '))}">${artBadge(art)}
       <div class="flex1"><div class="nombre">${esc(nombreAgente(ag))}</div><div class="sub">${esc(artNombre(art))} · ${fmtC(l.desde)} al ${fmtC(l.hasta)}${esc(donde)}</div></div>
       <div class="num small" style="display:grid;justify-items:end;gap:4px">${cuadritosTramite(l, art)}${vencido ? `<span class="chip err">Solicitud vencida</span>` : ''}</div></li>`;
   }).join('');
@@ -1766,7 +1833,7 @@ function vistaInicio(ctx) {
   return `<div class="stack lg">
     <div class="row"><div><div class="pes-tit">${esc(titPes)}</div><h1 class="cap">${fmtLargo(f)}</h1></div><span class="spacer"></span>
       <div class="datenav"><button class="iconbtn" data-act="dia" data-n="-1" aria-label="Día anterior">${ico('izq')}</button>
-      <input type="date" class="in w-auto" value="${f}" data-on="fecha-inicio" aria-label="Fecha">
+      <input type="date" class="in w-auto" value="${esc(f)}" data-on="fecha-inicio" aria-label="Fecha">
       <button class="iconbtn" data-act="dia" data-n="1" aria-label="Día siguiente">${ico('der')}</button>
       <button class="btn sm" data-act="dia" data-n="0">Hoy</button></div></div>
     ${avisoEjemplo(ctx)}
@@ -1778,8 +1845,8 @@ function vistaInicio(ctx) {
     </div>
     <div class="grid2 inicio">
       <div class="stack">
-        <section class="card"><div class="card-h"><h2>Notas del día</h2><span class="spacer"></span>${modoLectura ? '' : `<button class="btn sm" data-act="nueva-nota" data-fecha="${f}">${ico('mas', 'sm')}Nota</button>`}</div>
-          ${notasHoy.length ? `<ul class="lista notas-dia">${notasHoy.map(n => `<li class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-nota" data-id="${n.id}"`}>${ico('nota')}<span class="flex1">${esc(n.texto)}</span></li>`).join('')}</ul>`
+        <section class="card"><div class="card-h"><h2>Notas del día</h2><span class="spacer"></span>${modoLectura ? '' : `<button class="btn sm" data-act="nueva-nota" data-fecha="${esc(f)}">${ico('mas', 'sm')}Nota</button>`}</div>
+          ${notasHoy.length ? `<ul class="lista notas-dia">${notasHoy.map(n => `<li class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-nota" data-id="${esc(n.id)}"`}>${ico('nota')}<span class="flex1">${esc(n.texto)}</span></li>`).join('')}</ul>`
             : `<div class="vacio">Sin notas para este día.</div>`}</section>
       </div>
       <div class="stack">
@@ -1817,7 +1884,7 @@ function vistaAgentes(ctx) {
       <label class="buscar">${ico('buscar')}<input class="in" placeholder="Buscar por apellido, DNI, cátedra o ID de cargo…" value="${esc(ui.busqueda)}" data-on="buscar-agentes" aria-label="Buscar agente" autofocus></label>
       <label class="check"><input type="checkbox" data-on="ver-inactivos" ${ui.verInactivos ? 'checked' : ''}> Mostrar dados de baja</label>
       <span class="spacer"></span>
-      <div class="datenav"><span class="small muted">Año</span><button class="iconbtn" data-act="anio" data-n="-1">${ico('izq')}</button><b class="num">${ui.anio}</b><button class="iconbtn" data-act="anio" data-n="1">${ico('der')}</button></div>
+      <div class="datenav"><span class="small muted">Año</span><button class="iconbtn" data-act="anio" data-n="-1" aria-label="Año anterior">${ico('izq')}</button><b class="num">${ui.anio}</b><button class="iconbtn" data-act="anio" data-n="1" aria-label="Año siguiente">${ico('der')}</button></div>
     </div>
     <div class="card card-b flush" id="lista-agentes">${listaAgentes(ctx)}</div></div>`;
 }
@@ -1849,7 +1916,7 @@ function listaAgentes(ctx) {
       // En una pestaña se ven sólo los cargos de esa pestaña (y en qué otras está la persona)
       const c = ctx.pes ? cargosEn(a, ctx.pes) : vivos(a.cargos);
       const txtCargo = x => x.escuela ? x.escuela + (x.catedra ? ' · ' + x.catedra : '') : (x.catedra || x.idCargo || '—');
-      return `<tr class="click" data-act="ver-agente" data-id="${a.id}">
+      return `<tr class="click" data-act="ver-agente" data-id="${esc(a.id)}">
         <td><span class="nombre">${esc(nombreAgente(a))}</span><div class="ag-meta">${a.dni ? `<span>DNI ${esc(Number(a.dni) ? n0(Number(a.dni)) : a.dni)}</span>` : ''}${ctx.pes ? chipsPestanas(pestanasDe(a), { menos: ctx.pes }) : chipsPestanas(pestanasDe(a))}${ausentesHoy.has(a.id) ? '<span class="chip hoy">de licencia hoy</span>' : ''}${exced ? '<span class="chip err">tope excedido</span>' : ''}${a.inactivo ? '<span class="chip">baja</span>' : ''}</div>
           ${c.length ? `<div class="solo-m small muted">${c.map(x => esc((x.idCargo ? 'ID ' + x.idCargo + ' · ' : '') + txtCargo(x))).join('<br>')}</div>` : ''}</td>
         <td class="hide-m ag-cargos ag-ids c">${c.length ? c.map(x => `<div>${x.idCargo ? esc(x.idCargo) : '<span>—</span>'}</div>`).join('') : '<span>—</span>'}</td>
@@ -1880,12 +1947,12 @@ function vistaFicha(ctx) {
     <div><a href="#agentes" class="small" data-act="ir" data-ruta="agentes">← Agentes</a></div>
     <div class="row"><h1>${esc(nombreAgente(ag))}</h1>${chipsPestanas(pestanasDe(ag))}${ag.inactivo ? '<span class="chip">Dado de baja</span>' : ''}${ag.ejemplo ? '<span class="chip">Ejemplo</span>' : ''}
       <span class="spacer"></span>
-      ${modoLectura ? '' : `<button class="btn" data-act="editar-agente" data-id="${ag.id}">${ico('lapiz')}Editar datos</button>`}
-      <button class="btn" data-act="imprimir-planilla" data-id="${ag.id}">${ico('imprimir')}Imprimir planilla</button>
-      ${modoLectura ? '' : `<button class="btn accent" data-act="nueva-licencia" data-agente="${ag.id}">${ico('mas')}Licencia</button>`}</div>
+      ${modoLectura ? '' : `<button class="btn" data-act="editar-agente" data-id="${esc(ag.id)}">${ico('lapiz')}Editar datos</button>`}
+      <button class="btn" data-act="imprimir-planilla" data-id="${esc(ag.id)}">${ico('imprimir')}Imprimir planilla</button>
+      ${modoLectura ? '' : `<button class="btn accent" data-act="nueva-licencia" data-agente="${esc(ag.id)}">${ico('mas')}Licencia</button>`}</div>
     <div class="row">
       <div class="datenav"><span class="small muted">Año</span><button class="iconbtn" data-act="anio" data-n="-1" aria-label="Año anterior">${ico('izq')}</button><b class="num t-lg">${anio}</b><button class="iconbtn" data-act="anio" data-n="1" aria-label="Año siguiente">${ico('der')}</button></div>
-      <label class="row small"><span class="muted">Resumen a la fecha</span><input type="date" class="in w-auto" value="${aFecha}" min="${ini}" max="${anio}-12-31" data-on="a-fecha"></label>
+      <label class="row small"><span class="muted">Resumen a la fecha</span><input type="date" class="in w-auto" value="${esc(aFecha)}" min="${ini}" max="${anio}-12-31" data-on="a-fecha"></label>
     </div>
     <div class="kpis">
       ${kpi('calx', 'Días ausente', ausAnio, ausProg ? `${ausHasta} al ${fmtC(aFecha)} + ${ausProg} programado${ausProg === 1 ? '' : 's'}` : `días hábiles en ${anio}`)}
@@ -1896,7 +1963,7 @@ function vistaFicha(ctx) {
       ${kpi('medidor', 'Cerca del tope', res.filter(r => r.tope && r.totalAnio / r.tope >= 0.75).length, 'artículos con 75% o más usado')}
     </div>
     <div class="segtabs" role="tablist" aria-label="Secciones de la ficha">
-      ${[['planilla', 'Planilla anual'], ['articulos', 'Por artículo'], ['licencias', 'Licencias'], ['datos', 'Datos y horario']].map(([k, t]) => `<button role="tab" data-act="ficha-tab" data-v="${k}" aria-selected="${ui.fichaTab === k}">${t}</button>`).join('')}
+      ${[['planilla', 'Planilla anual'], ['articulos', 'Por artículo'], ['licencias', 'Licencias'], ['datos', 'Datos y horario']].map(([k, t]) => `<button role="tab" data-act="ficha-tab" data-v="${esc(k)}" aria-selected="${ui.fichaTab === k}">${t}</button>`).join('')}
     </div>
       <section class="card" data-tab="articulos" ${ui.fichaTab === 'articulos' ? '' : 'hidden'}><div class="card-h"><h2>Por artículo · ${anio}</h2></div>
         <div class="card-b stack">
@@ -1927,7 +1994,7 @@ function vistaFicha(ctx) {
     <section class="card" data-tab="licencias" ${ui.fichaTab === 'licencias' ? '' : 'hidden'}><div class="card-h"><h2>Licencias ${anio}</h2><span class="chip">${lics.length}</span></div>
       ${lics.length ? `<table class="t cards"><thead><tr><th>Art.</th><th>Desde</th><th>Hasta</th><th class="num">Días</th><th>Trámite</th><th class="hide-m">Cargos</th><th class="hide-m">Observaciones</th><th></th></tr></thead><tbody>
       ${lics.map(l => { const art = ctx.arts.get(l.articuloId); const f = tramitesPendientes(l, art); const d = diasLicencia(l, art, ctx);
-        return `<tr class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-licencia" data-id="${l.id}"`}><td>${artBadge(art)} <span class="small hide-m">${esc(artNombre(art))}</span></td><td>${fmt(l.desde)}</td><td>${fmt(l.hasta)}</td>
+        return `<tr class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-licencia" data-id="${esc(l.id)}"`}><td>${artBadge(art)} <span class="small hide-m">${esc(artNombre(art))}</span></td><td>${fmt(l.desde)}</td><td>${fmt(l.hasta)}</td>
           <td class="num"><b>${d}</b> <span class="small muted">${art?.unidad === 'corridos' ? 'corr.' : 'háb.'}</span></td>
           <td>${(art?.tramites || []).length ? cuadritosTramite(l, art) : '<span class="muted">—</span>'}</td>
           <td class="small hide-m">${l.cargos && l.cargos.length && l.cargos.length < cargos.length ? cargosDeLicencia(l, ag).map(c => esc(nombreCargo(c)) + ` <span class="pchip">${esc(nombrePestana(c.pestana))}</span>`).join('<br>') : '<span class="muted">Todos</span>'}</td>
@@ -1949,7 +2016,7 @@ function bloqueCiclo(ag, anio, aFecha, ctx) {
 }
 function leyenda(ag, lics, ctx) {
   const grupos = [...new Set(lics.map(l => ctx.arts.get(l.articuloId)?.grupo).filter(Boolean))];
-  return `<div class="leyenda">${grupos.map(g => `<span><i class="sw g-${g}"></i>${GRUPOS[g]}</span>`).join('')}
+  return `<div class="leyenda">${grupos.map(g => `<span><i class="sw g-${esc(g)}"></i>${GRUPOS[g]}</span>`).join('')}
     ${tieneHorario(ag) ? '<span><i class="sw trab"></i>Días que trabaja</span>' : ''}<span><i class="sw finde"></i>Fin de semana</span><span><b class="f">F</b> feriado · <b class="f">A</b> asueto · <b class="f">N</b> no laborable</span></div>`;
 }
 function listaFeriados(anio, ctx, reg) {
@@ -1990,8 +2057,8 @@ function planillaAnual(ag, anio, ctx, { interactiva = true, imprimir = false } =
         txt = codigoCorto(art);
         title += ` · Art. ${art?.codigo} ${artNombre(art)} (${fmt(x.l.desde)} al ${fmt(x.l.hasta)})${x.sup ? ' · SUPERPUESTA con otra licencia' : ''}`;
       } else if (c) { cls.push('fer'); txt = c.tipo; title += ` · ${TIPOS_DIA[c.tipo]}: ${c.desc}`; }
-      const data = interactiva ? (x ? `data-act="editar-licencia" data-id="${x.l.id}"` : `data-act="licencia-desde" data-fecha="${iso}" data-agente="${ag.id}"`) : '';
-      h += `<td class="${cls.join(' ')}" title="${esc(title)}" ${data}>${esc(txt)}</td>`;
+      const data = interactiva ? (x ? `data-act="editar-licencia" data-id="${esc(x.l.id)}"` : `data-act="licencia-desde" data-fecha="${esc(iso)}" data-agente="${esc(ag.id)}"`) : '';
+      h += `<td class="${esc(cls.join(' '))}" title="${esc(title)}" ${data}>${esc(txt)}</td>`;
     }
     h += `<td class="obs">${esc(obs.join(' · '))}</td></tr>`;
   }
@@ -2019,18 +2086,18 @@ function vistaReportes(ctx) {
     <div class="card card-b"><div class="fgrid">
       <label class="f">Desde<input type="date" class="in" value="${esc(desde)}" data-on="rep-desde"></label>
       <label class="f">Hasta<input type="date" class="in" value="${esc(hasta)}" data-on="rep-hasta"></label>
-      <label class="f">Artículo<select class="in" data-on="rep-art"><option value="">Todos</option>${artsReg.map(a => `<option value="${a.id}" ${art === a.id ? 'selected' : ''}>${esc(a.codigo)} ${esc(artNombre(a))}</option>`).join('')}</select></label>
+      <label class="f">Artículo<select class="in" data-on="rep-art"><option value="">Todos</option>${artsReg.map(a => `<option value="${esc(a.id)}" ${art === a.id ? 'selected' : ''}>${esc(a.codigo)} ${esc(artNombre(a))}</option>`).join('')}</select></label>
     </div>${valido ? '' : '<p class="err-msg">Revisá las fechas: "desde" tiene que ser anterior a "hasta".</p>'}</div>
     ${datos ? `
     <section class="card"><div class="card-h"><h2>Por agente · ${fmt(desde)} al ${fmt(hasta)}</h2>${datos.clase ? `<span class="chip">${plural(datos.clase, 'día', 'días')} de clase${datos.corteClase < hasta ? ' al ' + fmtC(datos.corteClase) : ''}</span>` : ''}<span class="spacer"></span><button class="btn sm" data-act="csv-agentes">Descargar Excel (CSV)</button><button class="btn sm" data-act="imprimir-reporte">${ico('imprimir', 'sm')}Imprimir</button></div>
       ${datos.porAgente.length ? `<table class="t"><thead><tr><th>Agente</th><th class="hide-m">Pestañas</th><th class="num c">Licencias</th><th class="num c">Días hábiles ausente</th>${datos.clase ? '<th class="num c">Faltó (días de clase)</th><th class="num c">Trabajó (días de clase)</th>' : ''}<th>Detalle por artículo</th></tr></thead><tbody>
-        ${datos.porAgente.map(r => `<tr class="click" data-act="ver-agente" data-id="${r.ag.id}"><td class="nombre">${esc(nombreAgente(r.ag))}</td><td class="hide-m">${chipsPestanas(pestanasDe(r.ag))}</td><td class="num c">${r.n}</td><td class="num c"><b>${r.aus}</b></td>${datos.clase ? `<td class="num c">${r.faltoClase}</td><td class="num c">${r.trabajoClase}</td>` : ''}
+        ${datos.porAgente.map(r => `<tr class="click" data-act="ver-agente" data-id="${esc(r.ag.id)}"><td class="nombre">${esc(nombreAgente(r.ag))}</td><td class="hide-m">${chipsPestanas(pestanasDe(r.ag))}</td><td class="num c">${r.n}</td><td class="num c"><b>${r.aus}</b></td>${datos.clase ? `<td class="num c">${r.faltoClase}</td><td class="num c">${r.trabajoClase}</td>` : ''}
           <td>${r.det.map(d => `${artBadge(d.art)} <span class="num small">${d.dias}</span>`).join(' &nbsp;')}</td></tr>`).join('')}
         </tbody><tfoot><tr><td>Total</td><td class="hide-m"></td><td class="num c">${datos.porAgente.reduce((s, r) => s + r.n, 0)}</td><td class="num c">${datos.porAgente.reduce((s, r) => s + r.aus, 0)}</td>${datos.clase ? `<td class="num c">${datos.porAgente.reduce((s, r) => s + r.faltoClase, 0)}</td><td></td>` : ''}<td></td></tr></tfoot></table>`
         : '<div class="vacio"><b>No hay licencias en el período.</b>Cambiá las fechas o los filtros.</div>'}</section>
     <section class="card"><div class="card-h"><h2>Listado de licencias</h2><span class="chip">${datos.lista.length}</span><span class="spacer"></span><button class="btn sm" data-act="csv-licencias">Descargar Excel (CSV)</button></div>
       ${datos.lista.length ? `<table class="t cards"><thead><tr><th>Agente</th><th class="c">Art.</th><th class="c">Desde</th><th class="c">Hasta</th><th class="num c">Días en el período</th><th>Trámite</th></tr></thead><tbody>
-        ${datos.lista.map(x => `<tr class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-licencia" data-id="${x.l.id}"`}><td class="nombre">${esc(nombreAgente(x.ag))}</td><td class="c">${artBadge(x.art)}</td><td class="c">${fmt(x.l.desde)}</td><td class="c">${fmt(x.l.hasta)}</td><td class="num c">${x.dias} <span class="small muted">${x.art?.unidad === 'corridos' ? 'corr.' : 'háb.'}</span></td>
+        ${datos.lista.map(x => `<tr class="${modoLectura ? '' : 'click'}" ${modoLectura ? '' : `data-act="editar-licencia" data-id="${esc(x.l.id)}"`}><td class="nombre">${esc(nombreAgente(x.ag))}</td><td class="c">${artBadge(x.art)}</td><td class="c">${fmt(x.l.desde)}</td><td class="c">${fmt(x.l.hasta)}</td><td class="num c">${x.dias} <span class="small muted">${x.art?.unidad === 'corridos' ? 'corr.' : 'háb.'}</span></td>
           <td>${x.art?.tramites?.length ? cuadritosTramite(x.l, x.art) : '—'}</td></tr>`).join('')}
         </tbody></table>` : '<div class="vacio"><b>Sin licencias en el período.</b></div>'}</section>` : ''}
   </div>`;
@@ -2053,7 +2120,7 @@ function vistaNomina(ctx) {
       <label class="check"><input type="checkbox" data-on="nomina-bajas" ${bajas ? 'checked' : ''}> Incluir dados de baja</label></div>
     <section class="card"><div class="card-h"><h2>Nómina del personal</h2><span class="chip">${plural(filas.length, 'agente')}</span></div>
       ${filas.length ? `<table class="t nomina"><thead><tr><th>Apellido y nombre</th><th>CUIL</th><th>Legajo personal</th><th>Legajo de junta</th><th>Dónde</th><th class="c">ID</th><th>Cátedra / escuela</th><th class="c">Fecha de nacimiento</th></tr></thead><tbody>
-      ${filas.map(({ a, cargos }) => `<tr class="click" data-act="ver-agente" data-id="${a.id}">
+      ${filas.map(({ a, cargos }) => `<tr class="click" data-act="ver-agente" data-id="${esc(a.id)}">
         <td><span class="nombre">${esc(nombreAgente(a))}</span>${a.inactivo ? ' <span class="chip">baja</span>' : ''}</td>
         <td class="num-izq">${esc(a.cuil || '—')}</td><td class="num-izq">${esc(a.legajoPersonal || '—')}</td><td class="num-izq">${esc(a.legajoJunta || '—')}</td>
         <td class="ag-cargos">${cargos.length ? cargos.map(c => `<div>${esc(nombrePestana(c.pestana))}</div>`).join('') : '<span class="muted">—</span>'}</td>
@@ -2083,7 +2150,8 @@ function datosReporte(ctx) {
   return { lista, porAgente, clase: art ? 0 : clase, corteClase };
 }
 function csv(filas) {
-  const q = v => { const s = String(v ?? ''); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  // Un texto que empieza con = + - @ Excel lo toma como fórmula: se le antepone ' para que quede como texto
+  const q = v => { let s = String(v ?? ''); if (typeof v === 'string' && s.length > 1 && /^[=+\-@\t\r]/.test(s) && !/^-?\d+([.,]\d+)?$/.test(s)) s = "'" + s; return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return '﻿' + filas.map(f => f.map(q).join(';')).join('\r\n');
 }
 
@@ -2100,7 +2168,7 @@ function vistaAjustes(ctx) {
   if (t === 'pestanas') cuerpo = ajustesPestanas(ctx);
   if (t === 'usuarios') cuerpo = ajustesUsuarios();
   return `<div class="stack"><h1 class="sr-only">Ajustes</h1>
-    <div class="sec-tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" aria-selected="${t === k}" data-act="ajustes-tab" data-v="${k}">${n}</button>`).join('')}</div>${cuerpo}</div>`;
+    <div class="sec-tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" aria-selected="${t === k}" data-act="ajustes-tab" data-v="${esc(k)}">${n}</button>`).join('')}</div>${cuerpo}</div>`;
 }
 function ajustesDatos(ctx) {
   if (EN_EMERGENCIA) return `<div class="card card-b stack"><p><b>Modo emergencia.</b> Estos datos son la copia que quedó en esta compu y lo que se cargue acá queda sólo en esta compu.</p>
@@ -2148,16 +2216,16 @@ function ajustesCalendario(ctx) {
         <span>Contar feriados, asuetos y días no laborables como días hábiles<br><span class="small muted">Desmarcado (recomendado): los días hábiles son de lunes a viernes sin contar estos días.</span></span></label>
     </div>
     ${cardCiclo(y)}
-    <section class="card"><div class="card-h"><h2>Calendario ${y}</h2><button class="iconbtn" data-act="cal-anio" data-n="-1">${ico('izq')}</button><button class="iconbtn" data-act="cal-anio" data-n="1">${ico('der')}</button><span class="spacer"></span><span class="small muted">${plural(dias.length, 'día')}</span></div>
+    <section class="card"><div class="card-h"><h2>Calendario ${y}</h2><button class="iconbtn" data-act="cal-anio" data-n="-1" aria-label="Año anterior">${ico('izq')}</button><button class="iconbtn" data-act="cal-anio" data-n="1" aria-label="Año siguiente">${ico('der')}</button><span class="spacer"></span><span class="small muted">${plural(dias.length, 'día')}</span></div>
       ${modoLectura ? '' : `<div class="card-b"><form class="row" data-form="cal-nuevo">
-        <input type="date" class="in w-auto" name="fecha" required min="${y}-01-01" max="${y}-12-31">
-        <select class="in w-auto" name="tipo">${Object.entries(TIPOS_DIA).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        <input type="date" class="in w-auto" name="fecha" aria-label="Fecha" required min="${y}-01-01" max="${y}-12-31">
+        <select class="in w-auto" name="tipo" aria-label="Tipo de día">${Object.entries(TIPOS_DIA).map(([k, v]) => `<option value="${esc(k)}">${v}</option>`).join('')}</select>
         <input class="in flex1" name="desc" placeholder="Descripción (ej.: Asueto Día de Viedma)" required>
         <button class="btn primary">Agregar</button></form></div>`}
       ${dias.length ? `<table class="t"><thead><tr><th>Fecha</th><th>Día</th><th>Tipo</th><th>Descripción</th><th></th></tr></thead><tbody>
-        ${dias.map(c => `<tr><td class="num">${fmt(c.fecha)}</td><td>${DIAS[dow(c.fecha)]}</td><td><span class="chip ${c.tipo === 'A' ? 'warn' : 'err'}">${TIPOS_DIA[c.tipo]}</span></td>
+        ${dias.map(c => `<tr><td class="num">${fmt(c.fecha)}</td><td>${DIAS[dow(c.fecha)]}</td><td><span class="chip ${esc(c.tipo === 'A' ? 'warn' : 'err')}">${TIPOS_DIA[c.tipo]}</span></td>
 <td>${esc(c.desc)}</td>
-          <td>${modoLectura ? '' : `<button class="btn sm danger" data-act="cal-borrar" data-id="${c.id}">Quitar</button>`}</td></tr>`).join('')}</tbody></table>`
+          <td>${modoLectura ? '' : `<button class="btn sm danger" data-act="cal-borrar" data-id="${esc(c.id)}">Quitar</button>`}</td></tr>`).join('')}</tbody></table>`
         : `<div class="vacio"><b>No hay feriados cargados para ${y}.</b>Agregalos arriba para que no se cuenten como días hábiles.</div>`}</section></div>`;
 }
 function cardCiclo(y) {
@@ -2184,14 +2252,14 @@ function ajustesArticulos(ctx) {
       <span class="spacer"></span>${modoLectura ? '' : `<button class="btn" data-act="art-nuevo">${ico('mas')}Agregar artículo</button>`}</div>
     <p class="small muted">Los topes se controlan por año calendario: <b>por persona</b> (se suman todos sus cargos, en todas las pestañas) o <b>por cargo</b> (cada cargo tiene su propio tope, como el 20° b). Si la normativa cambia, ajustalo acá: los cálculos se actualizan solos. <span class="chip warn">Revisar</span> marca valores que no figuraban en el cuadro resumen y conviene confirmar.</p>
     <div class="card card-b flush planilla-wrap"><table class="t"><thead><tr><th>Art.</th><th>Licencia (nombre corto y completo)</th><th>Cuenta</th><th>Tope</th><th class="num">Tope anual</th><th class="num">Máx. por mes</th><th class="num">Máx. por licencia</th><th>Trámites</th><th></th></tr></thead><tbody>
-      ${arts.map(a => `<tr data-art="${a.id}">
-        <td class="art-cod"><input class="in" value="${esc(a.codigo)}" data-on="art-campo" data-campo="codigo" ${dis}></td>
-        <td class="art-nom"><input class="in" value="${esc(a.corto || '')}" data-on="art-campo" data-campo="corto" aria-label="Nombre corto" ${dis}><input class="in mt1" value="${esc(a.nombre)}" data-on="art-campo" data-campo="nombre" aria-label="Nombre completo" ${dis}>${a.tiempo && a.tiempo !== '—' ? `<div class="xs muted mt1">${esc(a.tiempo)}</div>` : ''}${a.revisar ? '<span class="chip warn">Revisar</span>' : ''}</td>
-        <td><select class="in" data-on="art-campo" data-campo="unidad" ${dis}><option value="habiles" ${a.unidad === 'habiles' ? 'selected' : ''}>Días hábiles</option><option value="corridos" ${a.unidad === 'corridos' ? 'selected' : ''}>Días corridos</option></select></td>
+      ${arts.map(a => `<tr data-art="${esc(a.id)}">
+        <td class="art-cod"><input class="in" value="${esc(a.codigo)}" aria-label="Código del artículo" data-on="art-campo" data-campo="codigo" ${dis}></td>
+        <td class="art-nom"><input class="in" value="${esc(a.corto || '')}" aria-label="Nombre corto" data-on="art-campo" data-campo="corto" aria-label="Nombre corto" ${dis}><input class="in mt1" value="${esc(a.nombre)}" data-on="art-campo" data-campo="nombre" aria-label="Nombre completo" ${dis}>${a.tiempo && a.tiempo !== '—' ? `<div class="xs muted mt1">${esc(a.tiempo)}</div>` : ''}${a.revisar ? '<span class="chip warn">Revisar</span>' : ''}</td>
+        <td><select class="in" aria-label="Unidad" data-on="art-campo" data-campo="unidad" ${dis}><option value="habiles" ${a.unidad === 'habiles' ? 'selected' : ''}>Días hábiles</option><option value="corridos" ${a.unidad === 'corridos' ? 'selected' : ''}>Días corridos</option></select></td>
         <td><select class="in" data-on="art-campo" data-campo="cuenta" aria-label="Cómo se cuenta el tope" ${dis}><option value="" ${porCargo(a) ? '' : 'selected'}>Por persona</option><option value="cargo" ${porCargo(a) ? 'selected' : ''}>Por cargo</option></select></td>
-        ${['topeAnual', 'topeMensual', 'maxPorLicencia'].map(k => `<td class="art-num"><input class="in num" inputmode="numeric" value="${a[k] ?? ''}" placeholder="—" data-on="art-campo" data-campo="${k}" ${dis}></td>`).join('')}
-        <td class="small">${(a.tramites || []).map(k => esc(tramLabel(k))).join(', ') || '—'} ${modoLectura ? '' : `<button class="btn sm ghost" data-act="art-tramites" data-id="${a.id}">Editar</button>`}</td>
-        <td>${modoLectura || enUso.has(a.id) ? '' : `<button class="iconbtn" title="Quitar artículo" data-act="art-borrar" data-id="${a.id}">${ico('x')}</button>`}</td></tr>`).join('')}
+        ${['topeAnual', 'topeMensual', 'maxPorLicencia'].map(k => `<td class="art-num"><input class="in num" inputmode="numeric" value="${esc(a[k] ?? '')}" placeholder="—" aria-label="${esc({ topeAnual: 'Tope anual', topeMensual: 'Tope mensual', maxPorLicencia: 'Máximo por licencia' }[k])}" data-on="art-campo" data-campo="${esc(k)}" ${dis}></td>`).join('')}
+        <td class="small">${(a.tramites || []).map(k => esc(tramLabel(k))).join(', ') || '—'} ${modoLectura ? '' : `<button class="btn sm ghost" data-act="art-tramites" data-id="${esc(a.id)}">Editar</button>`}</td>
+        <td>${modoLectura || enUso.has(a.id) ? '' : `<button class="iconbtn" title="Quitar artículo" data-act="art-borrar" data-id="${esc(a.id)}">${ico('x')}</button>`}</td></tr>`).join('')}
     </tbody></table></div></div>`;
 }
 /* Pestañas: agregar, renombrar o archivar. Archivar no borra nada: la pestaña se oculta y se puede recuperar. */
@@ -2209,7 +2277,7 @@ function ajustesPestanas(ctx) {
       ${todas.map((p, i) => `<tr data-pes="${esc(p.id)}" ${p.archivada ? 'class="muted"' : ''}>
         <td><input class="in" value="${esc(p.nombre)}" data-on="pes-campo" data-campo="nombre" aria-label="Nombre de la pestaña" ${dis}></td>
         <td><input class="in" value="${esc(p.detalle || '')}" data-on="pes-campo" data-campo="detalle" placeholder="Ej.: localidad o barrio" aria-label="Detalle" ${dis}></td>
-        <td><select class="in" data-on="pes-campo" data-campo="tipo" aria-label="Tipo" ${dis}>${Object.entries(TIPOS_PESTANA).map(([k, v]) => `<option value="${k}" ${p.tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+        <td><select class="in" data-on="pes-campo" data-campo="tipo" aria-label="Tipo" ${dis}>${Object.entries(TIPOS_PESTANA).map(([k, v]) => `<option value="${esc(k)}" ${p.tipo === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
         <td class="num c">${cuantos(p.id)}</td>
         <td>${!editar ? '' : `<div class="row">${i > 0 ? `<button class="btn sm ghost" title="Subir en el orden" data-act="pes-mover" data-v="${esc(p.id)}">Subir</button>` : ''}
           <button class="btn sm ${p.archivada ? '' : 'ghost'}" data-act="pes-archivar" data-v="${esc(p.id)}">${p.archivada ? 'Recuperar' : 'Archivar'}</button></div>`}</td></tr>`).join('')}
@@ -2308,8 +2376,8 @@ function formLicencia({ id = null, agenteId = '', desde = '' } = {}) {
     // los usados por este agente este año, primero
     const usados = [...new Set(ctx.licTodas.filter(l => l.agenteId === ag.id).sort((x, y) => y.desde.localeCompare(x.desde)).map(l => l.articuloId))].slice(0, 4).map(i => ctx.arts.get(i)).filter(a => a && a.regimen === ag.regimen);
     artSel.innerHTML = '<option value="">Elegí el artículo…</option>' +
-      (usados.length ? `<optgroup label="Usados últimamente por este agente">${usados.map(a => `<option value="${a.id}">${esc(a.codigo)} — ${esc(artNombre(a))}</option>`).join('')}</optgroup>` : '') +
-      [...grupos.entries()].map(([g, as]) => `<optgroup label="${esc(g)}">${as.map(a => `<option value="${a.id}">${esc(a.codigo)} — ${esc(artNombre(a))}</option>`).join('')}</optgroup>`).join('');
+      (usados.length ? `<optgroup label="Usados últimamente por este agente">${usados.map(a => `<option value="${esc(a.id)}">${esc(a.codigo)} — ${esc(artNombre(a))}</option>`).join('')}</optgroup>` : '') +
+      [...grupos.entries()].map(([g, as]) => `<optgroup label="${esc(g)}">${as.map(a => `<option value="${esc(a.id)}">${esc(a.codigo)} — ${esc(artNombre(a))}</option>`).join('')}</optgroup>`).join('');
     if (prev && arts.some(a => a.id === prev)) artSel.value = prev;
   }
   // Cargos que toca la licencia. Por defecto, todos; si el artículo cuenta por cargo (20° b)
@@ -2326,7 +2394,7 @@ function formLicencia({ id = null, agenteId = '', desde = '' } = {}) {
       if (marcados.length) sel = marcados;
       else if (b.cargos && b.cargos.some(id => cs.some(c => c.id === id))) sel = b.cargos;
     }
-    F('cargos').innerHTML = cs.map(c => `<label class="check"><input type="checkbox" value="${c.id}" ${sel.includes(c.id) ? 'checked' : ''}> <span class="pchip">${esc(nombrePestana(c.pestana))}</span> ${esc(c.escuela || c.catedra || c.idCargo || 'Cargo')}${c.idCargo ? ' · ID ' + esc(c.idCargo) : ''}${c.cursoDiv ? ' · ' + esc(c.cursoDiv) : ''}${c.hs ? ' · ' + esc(c.hs) + ' hs' : ''}</label>`).join('')
+    F('cargos').innerHTML = cs.map(c => `<label class="check"><input type="checkbox" value="${esc(c.id)}" ${sel.includes(c.id) ? 'checked' : ''}> <span class="pchip">${esc(nombrePestana(c.pestana))}</span> ${esc(c.escuela || c.catedra || c.idCargo || 'Cargo')}${c.idCargo ? ' · ID ' + esc(c.idCargo) : ''}${c.cursoDiv ? ' · ' + esc(c.cursoDiv) : ''}${c.hs ? ' · ' + esc(c.hs) + ' hs' : ''}</label>`).join('')
       + (cs.length > 1 ? `<div class="xs muted mt1">${porCargo(art) ? `El art. ${esc(art.codigo)} se cuenta por cargo: el tope se controla en cada cargo marcado.` : 'Marcá los cargos en los que falta. El tope de este artículo se cuenta junto, para todos sus cargos.'}</div>` : '');
   }
   function llenarTramites() {
@@ -2334,7 +2402,7 @@ function formLicencia({ id = null, agenteId = '', desde = '' } = {}) {
     const ks = art?.tramites || [];
     F('tram-wrap').hidden = !ks.length;
     const marcados = {}; $$('input', F('tramites')).forEach(i => { marcados[i.value] = i.checked; });
-    F('tramites').innerHTML = ks.map(k => `<label class="check"><input type="checkbox" value="${k}" ${(marcados[k] ?? b.tramites?.[k]) ? 'checked' : ''}> ${esc(tramLabel(k))}</label>`).join('');
+    F('tramites').innerHTML = ks.map(k => `<label class="check"><input type="checkbox" value="${esc(k)}" ${(marcados[k] ?? b.tramites?.[k]) ? 'checked' : ''}> ${esc(tramLabel(k))}</label>`).join('');
   }
   function leer() {
     const ag = agenteActual();
@@ -2494,7 +2562,7 @@ function abrirFormAgente(id = null) {
       <div class="full"><div class="lbl">Días y horario de trabajo <span class="xs muted">(marcá los días de cada turno; el horario es opcional)</span></div>
         ${TURNOS.map(([k, nombre]) => `<div class="hturno"><div class="hturno-t">${nombre}</div><div class="hgrid">${DIAS_SEMANA.map(d => {
           const h = ((c.horario || {})[d] || {})[k];
-          return `<div class="hdia ${h ? 'on' : ''}" data-hdia="${d}" data-turno="${k}">
+          return `<div class="hdia ${h ? 'on' : ''}" data-hdia="${esc(d)}" data-turno="${esc(k)}">
           <label><input type="checkbox" data-h="on" ${h ? 'checked' : ''}>${DIAS[d]}</label>
           <input type="time" class="in" data-h="desde" value="${esc(h?.desde || '')}" aria-label="${DIAS[d]} ${nombre}: entrada" ${h ? '' : 'disabled'}>
           <input type="time" class="in" data-h="hasta" value="${esc(h?.hasta || '')}" aria-label="${DIAS[d]} ${nombre}: salida" ${h ? '' : 'disabled'}></div>`; }).join('')}</div></div>`).join('')}</div>
@@ -2606,7 +2674,7 @@ function editarTramitesArticulo(id) {
   const art = estado.articulos.find(a => a.id === id);
   const m = abrirModal(`<div class="modal-h"><h2>Trámites del art. ${esc(art.codigo)}</h2></div><div class="modal-b">
     <p class="small muted">${esc(art.nombre)}. Lo que marques aparece como checklist al cargar una licencia de este artículo.</p>
-    ${Object.entries(TRAMITES).map(([k, v]) => `<label class="check"><input type="checkbox" value="${k}" ${(art.tramites || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
+    ${Object.entries(TRAMITES).map(([k, v]) => `<label class="check"><input type="checkbox" value="${esc(k)}" ${(art.tramites || []).includes(k) ? 'checked' : ''}> ${esc(v)}</label>`).join('')}</div>
     <div class="modal-f"><span class="spacer"></span><button class="btn" data-x="no">Cancelar</button><button class="btn primary" data-x="si">Guardar</button></div>`, { chico: true });
   m.querySelector('[data-x=no]').onclick = () => cerrarModal();
   m.querySelector('[data-x=si]').onclick = () => {
@@ -2638,7 +2706,7 @@ function imprimirPlanilla(id) {
     <table><tr><th>Art.</th><th>Licencia</th><th>Días usados</th><th>Tope anual</th><th>Quedan</th></tr>
       ${res.map(r => `<tr><td>${esc(r.art.codigo)}</td><td>${esc(artNombre(r.art))}${r.cargo ? ' — ' + esc(nombreCargo(r.cargo)) : ''}</td><td>${r.total} ${unidadTxt(r.art.unidad, r.total)}</td><td>${r.tope ?? '—'}</td><td>${r.disponibles ?? '—'}</td></tr>`).join('') || '<tr><td colspan="5">Sin licencias</td></tr>'}</table>
     <br><table><tr><th>Art.</th><th>Desde</th><th>Hasta</th><th>Días</th><th>Trámite</th><th>Observaciones</th></tr>
-      ${lics.map(l => { const art = ctx.arts.get(l.articuloId); const d = diasLicencia(l, art, ctx); const f = tramitesPendientes(l, art); return `<tr><td>${esc(art?.codigo)}</td><td>${fmt(l.desde)}</td><td>${fmt(l.hasta)}</td><td>${d} ${unidadTxt(art?.unidad, d)}</td><td>${(art?.tramites || []).length ? (f.length ? 'Falta: ' + f.map(k => tramLabel(k)).join(', ') : 'Completo') : '—'}</td><td>${esc(l.obs || '')}</td></tr>`; }).join('') || '<tr><td colspan="6">Sin licencias</td></tr>'}</table>
+      ${lics.map(l => { const art = ctx.arts.get(l.articuloId); const d = diasLicencia(l, art, ctx); const f = tramitesPendientes(l, art); return `<tr><td>${esc(art?.codigo)}</td><td>${fmt(l.desde)}</td><td>${fmt(l.hasta)}</td><td>${d} ${unidadTxt(art?.unidad, d)}</td><td>${(art?.tramites || []).length ? (f.length ? 'Falta: ' + esc(f.map(k => tramLabel(k)).join(', ')) : 'Completo') : '—'}</td><td>${esc(l.obs || '')}</td></tr>`; }).join('') || '<tr><td colspan="6">Sin licencias</td></tr>'}</table>
     <div class="pie">Días hábiles ausente en ${anio} al ${fmt(aFecha)}: ${diasAusencia(ag.id, `${anio}-01-01`, aFecha, ctx)}. Impreso el ${fmt(hoy)}${INSTITUCION ? ' · ' + esc(INSTITUCION) : ''}.</div></div>`;
   $('#print-area').innerHTML = html;
   setTimeout(() => window.print(), 50);
@@ -2660,7 +2728,7 @@ function imprimirReporte() {
     <table><tr><th>Agente</th><th>Pestañas</th><th>Licencias</th><th>Días hábiles ausente</th>${d.clase ? '<th>Faltó (días de clase)</th><th>Trabajó (días de clase)</th>' : ''}<th>Detalle</th></tr>
     ${d.porAgente.map(r => `<tr><td>${esc(nombreAgente(r.ag))}</td><td>${esc(pestanasDe(r.ag).map(x => nombrePestana(x)).join(', '))}</td><td>${r.n}</td><td>${r.aus}</td>${d.clase ? `<td>${r.faltoClase}</td><td>${r.trabajoClase}</td>` : ''}<td>${r.det.map(x => `Art. ${esc(x.art.codigo)}: ${x.dias}`).join(' · ')}</td></tr>`).join('')}</table><br>
     <table><tr><th>Agente</th><th>Art.</th><th>Desde</th><th>Hasta</th><th>Días en el período</th><th>Trámite</th></tr>
-    ${d.lista.map(x => `<tr><td>${esc(nombreAgente(x.ag))}</td><td>${esc(x.art.codigo)} ${esc(artNombre(x.art))}</td><td>${fmt(x.l.desde)}</td><td>${fmt(x.l.hasta)}</td><td>${x.dias}</td><td>${x.faltan.length ? 'Falta: ' + x.faltan.map(k => tramLabel(k)).join(', ') : (x.art.tramites?.length ? 'Completo' : '—')}</td></tr>`).join('')}</table>
+    ${d.lista.map(x => `<tr><td>${esc(nombreAgente(x.ag))}</td><td>${esc(x.art.codigo)} ${esc(artNombre(x.art))}</td><td>${fmt(x.l.desde)}</td><td>${fmt(x.l.hasta)}</td><td>${x.dias}</td><td>${x.faltan.length ? 'Falta: ' + esc(x.faltan.map(k => tramLabel(k)).join(', ')) : (x.art.tramites?.length ? 'Completo' : '—')}</td></tr>`).join('')}</table>
     <div class="pie">Impreso el ${fmt(hoyISO())}.</div></div>`;
   setTimeout(() => window.print(), 50);
 }
@@ -2672,6 +2740,7 @@ function imprimirReporte() {
    cambian y cuáles ya no figuran. Cada persona se reconoce por su legajo, así que alguien que
    ya está en otro CEPJA recibe el cargo en su misma ficha. */
 const PDFJS_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+const PDFJS_SRI = 'sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e';
 const REVISTA_POF = { T: 'Titular', I: 'Interino', S: 'Suplente', C: 'Interino Condicional', Z: 'Suplente Condicional' };
 const PARTICULAS_NOMBRE = new Set(['DE', 'DEL', 'LA', 'LAS', 'LOS', 'Y', 'DA', 'DI', 'VAN', 'VON']);
 
@@ -2679,7 +2748,8 @@ function cargarPdfjs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   return new Promise((ok, mal) => {
     const s = document.createElement('script');
-    s.src = PDFJS_URL;
+    s.src = PDFJS_URL; s.crossOrigin = 'anonymous';
+    s.integrity = PDFJS_SRI; // si el archivo del CDN cambiara, el navegador no lo ejecuta
     s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_URL.replace('pdf.min.js', 'pdf.worker.min.js'); ok(window.pdfjsLib); };
     s.onerror = () => mal(new Error('No se pudo cargar el lector de PDF. Revisá la conexión a internet y probá de nuevo.'));
     document.head.append(s);
@@ -2979,6 +3049,13 @@ async function borrarEjemplo() {
   if (!ok) return;
   mutar(e => {
     const ids = new Set(e.agentes.filter(a => a.ejemplo).map(a => a.id));
+    // En la nube sólo el administrador borra del servidor: el resto los marca como borrados
+    if (NubeDatos.activos() && !Nube.esAdmin()) {
+      e.agentes.filter(a => ids.has(a.id)).forEach(a => { tocar(a).borrado = true; });
+      e.licencias.filter(l => ids.has(l.agenteId)).forEach(l => { tocar(l).borrado = true; });
+      (e.notas || []).filter(n => n.ejemplo).forEach(n => { tocar(n).borrado = true; });
+      return;
+    }
     e.agentes = e.agentes.filter(a => !ids.has(a.id));
     e.licencias = e.licencias.filter(l => !ids.has(l.agenteId));
     e.notas = (e.notas || []).filter(n => !n.ejemplo);
@@ -3129,6 +3206,8 @@ const cambios = {
   'rep-art': el => { ui.rep.art = el.value; render(); },
   'ciclo': el => {
     const y = el.dataset.anio, k = el.dataset.campo, v = esISO(el.value) ? el.value : null;
+    const c = { ...(estado.config.ciclos?.[y] || {}), [k]: v };
+    if (c.inicio && c.fin && c.fin < c.inicio) { toast('El fin de clases no puede ser anterior al inicio.'); return render(); }
     mutar(e => { e.config.ciclos = { ...(e.config.ciclos || {}) }; e.config.ciclos[y] = { ...(e.config.ciclos[y] || {}), [k]: v }; }, { msg: 'Ciclo lectivo actualizado.' });
   },
   'cfg-feriados': el => mutar(e => { e.config.feriadosCuentanHabiles = el.checked; }, { msg: 'Cómputo actualizado.' }),
@@ -3197,7 +3276,7 @@ const Combo = {
     if (!this.pop) return;
     const actual = this.input.value;
     this.pop.innerHTML = this.items.length ? this.items.map((a, i) => { const sel = etiquetaAgente(a) === actual;
-      return `<div class="op ${i === this.idx ? 'on' : ''} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" data-i="${i}"><span class="tilde">${sel ? ico('check') : ''}</span>${esc(nombreAgente(a))}<small>${REGIMENES[a.regimen]?.corto || ''}</small></div>`; }).join('')
+      return `<div class="op ${esc(i === this.idx ? 'on' : '')} ${sel ? 'sel' : ''}" role="option" aria-selected="${sel}" data-i="${i}"><span class="tilde">${sel ? ico('check') : ''}</span>${esc(nombreAgente(a))}<small>${REGIMENES[a.regimen]?.corto || ''}</small></div>`; }).join('')
       : '<div class="vacio-op">Ningún agente coincide.</div>';
     const r = this.input.getBoundingClientRect();
     const ancho = Math.max(r.width, 300), izq = Math.max(8, Math.min(r.left, window.innerWidth - ancho - 8));
@@ -3449,7 +3528,7 @@ const NubeDatos = {
         const d = s.data();
         this.sync.set('general', JSON.stringify(d));
         estado.version = d.version || estado.version;
-        estado.config = { ...estado.config, ...(d.config || {}) };
+        estado.config = sanearPestanas({ ...estado.config, ...(d.config || {}) });
         Object.assign(estado.meta, d.meta || {});
       }
       this.recibido('general');
@@ -3462,8 +3541,11 @@ const NubeDatos = {
           const i = arr.findIndex(r => r.id === id);
           if (ch.type === 'removed') { if (i >= 0) arr.splice(i, 1); this.sync.delete(key); continue; }
           const d = ch.doc.data();
-          this.sync.set(key, JSON.stringify(d));
-          if (i >= 0) arr[i] = d; else arr.push(d);
+          // Un registro con id raro o que no coincide con el documento no se muestra ni se toca
+          const ok = d && d.id === id ? sanearRegistro(col, d) : null;
+          if (!ok) { if (i >= 0) arr.splice(i, 1); this.sync.delete(key); console.warn('Registro descartado por formato:', col); continue; }
+          this.sync.set(key, JSON.stringify(ok));
+          if (i >= 0) arr[i] = ok; else arr.push(ok);
         }
         this.recibido(col);
       }, e => this.falla(e)));
@@ -3538,6 +3620,8 @@ const NubeDatos = {
    Si un día no anda el servidor, se puede seguir trabajando con ella (modo emergencia). */
 let copiaPendiente = null;
 function guardarCopiaEnCompu() {
+  // La copia de emergencia sólo queda en las compus de quien carga: en las de consulta no se guarda nada
+  if (!puedeCargarNube()) { borrarCopiaDeConsulta(); return; }
   if (!NubeDatos.activos() || !NubeDatos.listo || copiaPendiente) return;
   copiaPendiente = setTimeout(() => {
     copiaPendiente = null;
@@ -3547,7 +3631,17 @@ function guardarCopiaEnCompu() {
   }, 20000);
 }
 function leerCopiaEnCompu() {
+  borrarCopiaDeConsulta();
   try { const c = JSON.parse(LS.getItem(COPIA_NUBE_KEY) || 'null'); return c && esEstadoValido(c.estado) ? c : null; } catch (e) { return null; }
+}
+/* Copias que dejaron versiones anteriores en compus de consulta: se borran (las de quien carga no se tocan) */
+function borrarCopiaDeConsulta() {
+  try {
+    const c = JSON.parse(LS.getItem(COPIA_NUBE_KEY) || 'null');
+    if (c && c.rol === 'consulta') LS.removeItem(COPIA_NUBE_KEY);
+    const i = JSON.parse(LS.getItem(EMERGENCIA_INFO_KEY) || 'null');
+    if (i && i.rol === 'consulta') { LS.removeItem(EMERGENCIA_INFO_KEY); LS.removeItem('supervision-licencias-emergencia'); }
+  } catch (e) { /* datos ilegibles: se dejan como están */ }
 }
 function entrarEmergencia() {
   const c = leerCopiaEnCompu(); if (!c) return toast('No hay una copia guardada en esta compu.');
@@ -3632,7 +3726,7 @@ function vistaIngreso() {
   const rolElegir = `<fieldset class="roles"><legend class="lbl">¿Qué vas a hacer en la app?</legend>
       <label class="rol-op"><input type="radio" name="rol" value="carga" ${c.rol !== 'consulta' ? 'checked' : ''}><span><b>Cargo licencias</b><span class="muted small">Cargar y editar personas, licencias y notas (secretarios).</span></span></label>
       <label class="rol-op"><input type="radio" name="rol" value="consulta" ${c.rol === 'consulta' ? 'checked' : ''}><span><b>Solo consulto</b><span class="muted small">Ver todo, sin poder modificar (supervisora).</span></span></label></fieldset>`;
-  const codigo = `<label class="f">Código de la supervisión<input class="in" name="codigo" value="${v('codigo')}" autocomplete="off" autocapitalize="characters" placeholder="Te lo pasa quien administra la app" required></label>`;
+  const codigo = `<label class="f">Código de la supervisión<input class="in" name="codigo" value=\"${v('codigo')}\" autocomplete="off" autocapitalize="characters" placeholder="Te lo pasa quien administra la app" required></label>`;
   let cuerpo = '';
   if (Nube.estado === 'cargando' || Nube.estado === 'apagada') cuerpo = `<p class="muted">Conectando…</p>`;
   else if (Nube.estado === 'error') cuerpo = `<div class="msg err">${ico('alerta', 'sm')}<span>${esc(Nube.error)}</span></div><button class="btn primary w-full" data-act="ingreso-reintentar">Reintentar</button>`;
@@ -3646,7 +3740,7 @@ function vistaIngreso() {
       <button class="linkbtn" data-act="ingreso-salir">Usar otra cuenta</button>`;
   else if (ingreso.tab === 'entrar') cuerpo = `
       <form class="stack" data-form="ingreso-entrar">
-        <label class="f">Mail<input class="in" type="email" name="email" value="${v('email')}" autocomplete="email" required autofocus></label>
+        <label class="f">Mail<input class="in" type="email" name="email" value=\"${v('email')}\" autocomplete="email" required autofocus></label>
         <label class="f">Contraseña<input class="in" type="password" name="clave" autocomplete="current-password" required></label>
         ${err}${aviso}
         <button class="btn primary w-full" ${dis}>Ingresar</button>
@@ -3655,8 +3749,8 @@ function vistaIngreso() {
       <div class="separador"><span>o</span></div>${google}`;
   else cuerpo = `
       <form class="stack" data-form="ingreso-registro">
-        <label class="f">Nombre y apellido<input class="in" name="nombre" value="${v('nombre')}" autocomplete="name" required autofocus></label>
-        <label class="f">Mail<input class="in" type="email" name="email" value="${v('email')}" autocomplete="email" required></label>
+        <label class="f">Nombre y apellido<input class="in" name="nombre" value=\"${v('nombre')}\" autocomplete="name" required autofocus></label>
+        <label class="f">Mail<input class="in" type="email" name="email" value=\"${v('email')}\" autocomplete="email" required></label>
         <label class="f">Contraseña<span class="hint">Al menos 6 caracteres.</span><input class="in" type="password" name="clave" autocomplete="new-password" minlength="6" required></label>
         ${rolElegir}${codigo}${err}
         <button class="btn primary w-full" ${dis}>Crear cuenta</button>
@@ -3721,7 +3815,7 @@ function abrirMenuUsuario() {
   const m = abrirModal(`<div class="modal-h"><div><h2>${esc(p.nombre)}</h2><div class="modal-sub">${esc(Nube.usuario.email)}</div></div><span class="spacer"></span><button class="iconbtn" data-x="no" aria-label="Cerrar">${ico('x')}</button></div>
     <div class="modal-b"><div class="row"><span class="muted">Tipo de usuario:</span><span class="chip">${esc(ROLES[p.rol] || p.rol)}</span></div>
       ${p.rol === 'consulta' ? '<p class="small muted">Podés ver todo, pero no modificar. Si necesitás cargar licencias, pedíselo a quien administra la app.</p>' : ''}
-      <p class="xs muted">Esta compu guarda una copia de los datos por si algún día no anda el servidor. Si es una compu compartida, usá "Salir y borrar esta compu".</p></div>
+      ${p.rol === 'consulta' ? '<p class="xs muted">Esta compu no guarda copia de los datos: al salir no queda nada.</p>' : '<p class="xs muted">Esta compu guarda una copia de los datos por si algún día no anda el servidor. Si es una compu compartida, usá "Salir y borrar esta compu".</p>'}</div>
     <div class="modal-f"><button class="btn sm" data-x="salir-borrar">Salir y borrar esta compu</button><span class="spacer"></span><button class="btn" data-x="no">Cerrar</button><button class="btn danger" data-x="salir">Salir</button></div>`, { chico: true });
   m.querySelectorAll('[data-x=no]').forEach(b => { b.onclick = () => cerrarModal(); });
   m.querySelector('[data-x=salir]').onclick = async () => { cerrarModal(); ingreso.campos = {}; ingreso.tab = 'entrar'; await Nube.salir(); };
@@ -3744,8 +3838,8 @@ function ajustesUsuarios() {
     <section class="card"><div class="card-h"><h2>Usuarios</h2><span class="chip">${us.filter(u => u.activo).length} activos</span><span class="spacer"></span><button class="btn sm" data-act="usuarios-recargar">Actualizar</button></div>
       <table class="t"><thead><tr><th>Nombre</th><th class="hide-m">Mail</th><th>Tipo</th><th class="c">Acceso</th></tr></thead><tbody>
       ${us.map(u => `<tr><td class="nombre">${esc(u.nombre)}${u.uid === yo ? ' <span class="chip">vos</span>' : ''}</td><td class="hide-m small">${esc(u.email)}</td>
-        <td>${u.uid === yo ? esc(ROLES[u.rol]) : `<select class="in w-auto" data-on="usuario-rol" data-uid="${u.uid}">${Object.entries(ROLES).map(([k, n]) => `<option value="${k}" ${u.rol === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`}</td>
-        <td class="c">${u.uid === yo ? '<span class="chip ok">Activo</span>' : `<button class="btn sm ${u.activo ? 'danger' : ''}" data-act="usuario-activo" data-uid="${u.uid}">${u.activo ? 'Dar de baja' : 'Reactivar'}</button>`}</td></tr>`).join('')}
+        <td>${u.uid === yo ? esc(ROLES[u.rol]) : `<select class="in w-auto" data-on="usuario-rol" data-uid="${esc(u.uid)}">${Object.entries(ROLES).map(([k, n]) => `<option value="${esc(k)}" ${u.rol === k ? 'selected' : ''}>${n}</option>`).join('')}</select>`}</td>
+        <td class="c">${u.uid === yo ? '<span class="chip ok">Activo</span>' : `<button class="btn sm ${u.activo ? 'danger' : ''}" data-act="usuario-activo" data-uid="${esc(u.uid)}">${u.activo ? 'Dar de baja' : 'Reactivar'}</button>`}</td></tr>`).join('')}
       </tbody></table></section></div>`;
 }
 

@@ -218,3 +218,21 @@ test('Pantallas: todas abren sin errores y sin salirse del ancho, en compu y cel
     sinErrores(p); await p.close();
   }
 });
+
+test('Excel (CSV): un texto que empieza con = + - @ no se abre como fórmula', async () => {
+  const p = await nueva();
+  const r = await p.evaluate(() => csv([['=HYPERLINK("x")', '@a', '+54 9', '-', '-5', -3, 'Pérez; Ana']]));
+  assert.equal(r.slice(1), `"'=HYPERLINK(""x"")";'@a;'+54 9;-;-5;-3;"Pérez; Ana"`);
+  sinErrores(p); await p.close();
+});
+
+test('Ciclo lectivo: no se acepta un fin de clases anterior al inicio', async () => {
+  const p = await nueva();
+  await p.evaluate(() => { ir('#ajustes'); ui.ajustesTab = 'calendario'; render(); });
+  const fijar = async (i, v) => { const el = p.locator('[data-on=ciclo]').nth(i); await el.fill(v); await el.dispatchEvent('change'); await p.waitForTimeout(150); };
+  await fijar(0, '2026-12-01'); await fijar(1, '2026-03-01');
+  assert.deepEqual(await p.evaluate(() => estado.config.ciclos['2026']), { inicio: '2026-12-01', fin: null });
+  await fijar(1, '2026-12-18');
+  assert.deepEqual(await p.evaluate(() => estado.config.ciclos['2026']), { inicio: '2026-12-01', fin: '2026-12-18' });
+  sinErrores(p); await p.close();
+});
